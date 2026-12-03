@@ -142,8 +142,10 @@ cohort_colours <- setNames(
   c("Older Adults", "Adults", "Children and Young People", "Infants")
 )
 cohort_levels <- names(cohort_colours)
-Y_AXIS_EXPAND <- 0.1    # extra y-axis space above the data
-Y_LABEL_SPACING <- 5     # multiplier on gap between labels (>1 = further apart)
+Y_AXIS_EXPAND <- 0.08    # top buffer above monthly counts
+Y_LABEL_SPACING <- 3     # multiplier on gap between % labels (>1 = further apart)
+Y_LABEL_EXPAND <- 0.06   # vertical band used to space % labels
+Y_LABEL_TOP_SHIFT <- 0.06  # shift % labels down from the panel top
 BURDEN_BAR_WIDTH_DAYS <- 25  # monthly bars on date axis (default ~25 days)
 BURDEN_LABEL_X_OFFSET_DAYS <- 30  # nudge burden % labels left from bar edge
 
@@ -151,6 +153,72 @@ virus_row_colours <- setNames(
   scales::seq_gradient_pal("#F05039", "#1F449c", "Lab")(c(2 / 8, 3 / 8, 5 / 8)),
   c("RSV", "Influenza", "COVID-19")
 )
+
+COVID_DISRUPTION_LABEL <- "COVID-19 related disruption"
+COVID_DISRUPTION_FILL <- "grey85"
+COVID_DISRUPTION_ALPHA <- 0.5
+COVID_DISRUPTION_PERIOD <- tibble::tibble(
+  xmin = ymd("2020-03-01"),
+  xmax = ymd("2022-03-01")
+)
+RSV_RATE_BREAK_YMIN <- 0.1
+RSV_RATE_BREAK_YMAX <- 100
+LOG_RATE_BOTTOM_BUFFER <- 10^0.25
+# Extra bottom buffer for RSV (severe panel points sit near 0.1)
+RSV_RATE_BOTTOM_BUFFER <- 10^0.6
+# Log-space buffer below/above labelled breaks so points/labels aren't clipped
+RSV_RATE_YMIN <- RSV_RATE_BREAK_YMIN / RSV_RATE_BOTTOM_BUFFER
+RSV_RATE_TOP_BUFFER <- 10^0.55
+RSV_RATE_YMAX <- RSV_RATE_BREAK_YMAX * RSV_RATE_TOP_BUFFER
+FLU_RATE_SHADE_YMIN <- 0.01
+FLU_RATE_TOP_BUFFER <- 10^0.45
+PATHOGEN_STRIP_SIZE <- 12
+
+build_covid_disruption_shading <- function(
+    virus_levels,
+    event_levels,
+    panel_levels = NULL,
+    rate_ymins = NULL
+) {
+  shade_viruses <- intersect(c("RSV", "Influenza"), as.character(virus_levels))
+  if (length(shade_viruses) == 0L) {
+    return(tibble::tibble())
+  }
+
+  facets <- tidyr::expand_grid(
+    virus = factor(shade_viruses, levels = virus_levels),
+    event = factor(event_levels, levels = event_levels)
+  )
+  if (!is.null(panel_levels)) {
+    facets <- tidyr::expand_grid(
+      facets,
+      panel_type = factor(panel_levels, levels = panel_levels)
+    )
+  }
+
+  out <- tidyr::expand_grid(facets, COVID_DISRUPTION_PERIOD)
+  # Avoid -Inf: dropped under log y and some free-y facet scales
+  if ("panel_type" %in% names(out)) {
+    ymin_lookup <- tibble::tibble(
+      virus = factor(names(rate_ymins), levels = virus_levels),
+      rate_ymin = unname(rate_ymins)
+    )
+    out <- out %>%
+      left_join(ymin_lookup, by = "virus") %>%
+      mutate(
+        ymin = dplyr::case_when(
+          panel_type != "Rate" ~ 0,
+          !is.na(rate_ymin) ~ rate_ymin,
+          TRUE ~ 1e-6
+        ),
+        ymax = Inf
+      ) %>%
+      select(-rate_ymin)
+  } else {
+    out <- out %>% mutate(ymin = 0, ymax = Inf)
+  }
+  out
+}
 
 rate_y_breaks <- function(x) {
   x <- range(x, 0, na.rm = TRUE)
@@ -256,7 +324,8 @@ build_burden_labels <- function(
   y_axis_expand = Y_AXIS_EXPAND,
   label_spacing = Y_LABEL_SPACING,
   check_data = df_check,
-  label_cohort_levels = cohort_levels
+  label_cohort_levels = cohort_levels,
+  count_y_limits = NULL
 ) {
   event_levels <- c("Mild", "Severe")
   event_labels <- c("Mild" = "Mild", "Severe" = "Severe")
@@ -275,6 +344,18 @@ build_burden_labels <- function(
       .groups = "drop"
     )
 
+  if (!is.null(count_y_limits)) {
+    facet_stats <- facet_stats %>%
+      left_join(
+        count_y_limits %>%
+          filter(.data$virus == virus_name) %>%
+          select(event, axis_ymax = ymax),
+        by = "event"
+      )
+  } else {
+    facet_stats <- facet_stats %>% mutate(axis_ymax = NA_real_)
+  }
+
   check_data %>%
     filter(.data$virus == virus_name) %>%
     mutate(
@@ -290,10 +371,16 @@ build_burden_labels <- function(
     mutate(
       virus = factor(virus_name, levels = levels(plot_data$virus)),
       rank = as.integer(.data$cohort),
-      panel_ymax = .data$facet_ymax * (1 + .env$y_axis_expand),
-      label_margin = .data$facet_ymax * .env$y_axis_expand,
-      label_gap = (.data$label_margin / (n_labels - 1)) * .env$label_spacing,
-      y_anchor = .data$panel_ymax - (rank - 1) * label_gap,
+      # Prefer fixed axis limits when provided; otherwise data max + expand
+      panel_ymax = dplyr::coalesce(
+        .data$axis_ymax,
+        .data$facet_ymax * (1 + max(.env$y_axis_expand, Y_LABEL_EXPAND))
+      ),
+      label_margin = .data$panel_ymax * Y_LABEL_EXPAND,
+      label_gap = (.data$label_margin / max(n_labels - 1, 1)) *
+        .env$label_spacing,
+      y_anchor = .data$panel_ymax * (1 - Y_LABEL_TOP_SHIFT) -
+        (rank - 1) * label_gap,
       label_x = .data$month - lubridate::days(BURDEN_LABEL_X_OFFSET_DAYS)
     )
 }
@@ -303,7 +390,8 @@ build_burden_labels_all <- function(
   y_axis_expand = Y_AXIS_EXPAND,
   label_spacing = Y_LABEL_SPACING,
   check_data = df_check,
-  label_cohort_levels = cohort_levels
+  label_cohort_levels = cohort_levels,
+  count_y_limits = NULL
 ) {
   purrr::map_dfr(
     levels(plot_data$virus),
@@ -314,7 +402,8 @@ build_burden_labels_all <- function(
         y_axis_expand = y_axis_expand,
         label_spacing = label_spacing,
         check_data = check_data,
-        label_cohort_levels = label_cohort_levels
+        label_cohort_levels = label_cohort_levels,
+        count_y_limits = count_y_limits
       )
     }
   )
@@ -323,7 +412,11 @@ build_burden_labels_all <- function(
 stacked <- function(area = FALSE, show_legend = FALSE) {
 
   si_labels <- function(digits, width) {
-    f <- label_number(accuracy = 10^(-digits), scale_cut = cut_si(""))
+    f <- label_number(
+      accuracy = 10^(-digits),
+      scale_cut = cut_si(""),
+      drop0trailing = TRUE
+    )
     function(x) sprintf(paste0("%", width, "s"), f(x))
   }
 
@@ -348,6 +441,10 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
     )
 
   label_data <- build_burden_labels_all(plot_data)
+  disruption_shading <- build_covid_disruption_shading(
+    levels(plot_data$virus),
+    levels(plot_data$event)
+  )
 
   p <- plot_data %>%
     ggplot(aes(x = month, y = cohort_events, fill = cohort, group = cohort)) +
@@ -369,14 +466,30 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
     scale_color_manual(values = cohort_colours, guide = "none") +
     theme(
       strip.text.x = element_blank(),
-      strip.text.y.left = element_text(face = "bold"),
+      strip.text.y.left = element_text(
+        face = "bold",
+        size = PATHOGEN_STRIP_SIZE,
+        margin = margin(r = -2, l = 0)
+      ),
       strip.background = element_blank(),
       strip.placement = "outside",
+      strip.switch.pad.grid = unit(0.05, "cm"),
       panel.border = element_blank(),
       axis.line = element_line(color = "black"),
       legend.position = if (show_legend) "top" else "none",
-      plot.margin = margin(10, 22, 5.5, 8)
+      plot.margin = margin(10, 22, 5.5, 4)
     )
+
+  if (nrow(disruption_shading) > 0L) {
+    p <- p + geom_rect(
+      data = disruption_shading,
+      aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+      inherit.aes = FALSE,
+      fill = COVID_DISRUPTION_FILL,
+      alpha = COVID_DISRUPTION_ALPHA,
+      colour = NA
+    )
+  }
 
   if (area) {
     p <- p + geom_area(stat = "identity", position = "stack")
@@ -412,13 +525,18 @@ burden_x_scale <- function() {
 burden_facet_theme <- function(show_legend = FALSE) {
   theme(
     strip.text.x = element_blank(),
-    strip.text.y.left = element_text(face = "bold"),
+    strip.text.y.left = element_text(
+      face = "bold",
+      size = PATHOGEN_STRIP_SIZE,
+      margin = margin(r = -2, l = 0)
+    ),
     strip.background = element_blank(),
     strip.placement = "outside",
+    strip.switch.pad.grid = unit(0.05, "cm"),
     panel.border = element_blank(),
     axis.line = element_line(color = "black"),
     legend.position = if (show_legend) "top" else "none",
-    plot.margin = margin(10, 22, 5.5, 8)
+    plot.margin = margin(10, 22, 5.5, 4)
   )
 }
 
@@ -431,14 +549,35 @@ stacked_with_rate_facets <- function(
     check_df = df_check,
     fill_colours = cohort_colours,
     label_cohort_levels = cohort_levels,
-    fill_legend_breaks = names(fill_colours)
+    fill_legend_breaks = names(fill_colours),
+    log_rsv_rates = FALSE,
+    log_flu_rates = FALSE,
+    log_covid_rates = FALSE,
+    rsv_rate_pad_mult = 20,
+    rsv_rate_break_ymin = NA_real_,
+    rsv_rate_break_ymax = NA_real_,
+    flu_rate_break_ymax = NA_real_,
+    flu_rate_top_buffer = FLU_RATE_TOP_BUFFER,
+    rsv_rate_ymax_mult = 1.2,
+    rate_label_vjust = NULL,
+    linear_rate_bottom_expand = 0,
+    count_y_limits = NULL
 ) {
   virus_levels <- c("RSV", "Influenza", "COVID-19")
   event_levels <- c("Mild", "Severe")
   panel_levels <- c("Rate", "Monthly cases")
+  log_rate_viruses <- c(
+    if (isTRUE(log_rsv_rates)) "RSV",
+    if (isTRUE(log_flu_rates)) "Influenza",
+    if (isTRUE(log_covid_rates)) "COVID-19"
+  )
 
   si_labels <- function(digits, width) {
-    f <- label_number(accuracy = 10^(-digits), scale_cut = cut_si(""))
+    f <- label_number(
+      accuracy = 10^(-digits),
+      scale_cut = cut_si(""),
+      drop0trailing = TRUE
+    )
     function(x) sprintf(paste0("%", width, "s"), f(x))
   }
 
@@ -460,10 +599,24 @@ stacked_with_rate_facets <- function(
       panel_type = factor("Rate", levels = panel_levels)
     )
 
+  # Log scales cannot represent zeros
+  if (length(log_rate_viruses) > 0) {
+    rate_data <- rate_data %>%
+      mutate(
+        rate_1000_py_midpoint10_derived = dplyr::if_else(
+          as.character(virus) %in% log_rate_viruses &
+            rate_1000_py_midpoint10_derived <= 0,
+          NA_real_,
+          rate_1000_py_midpoint10_derived
+        )
+      )
+  }
+
   label_data <- build_burden_labels_all(
     plot_data %>% select(-panel_type),
     check_data = check_df,
-    label_cohort_levels = label_cohort_levels
+    label_cohort_levels = label_cohort_levels,
+    count_y_limits = count_y_limits
   ) %>%
     mutate(panel_type = factor("Monthly cases", levels = panel_levels))
 
@@ -475,30 +628,256 @@ stacked_with_rate_facets <- function(
 
   metric_labels <- facet_background %>%
     mutate(
-      label = if_else(panel_type == "Rate", "Rate per 1,000 PY", "Monthly cases"),
+      label = dplyr::case_when(
+        panel_type == "Rate" &
+          as.character(virus) %in% log_rate_viruses ~
+          "Rate per 1,000 PY (log)",
+        panel_type == "Rate" ~ "Rate per 1,000 PY",
+        TRUE ~ "Monthly cases"
+      ),
       x = ymd("2016-02-01"),
       y = Inf
     )
 
-  rate_metric_labels <- metric_labels %>% filter(panel_type == "Rate")
   count_metric_labels <- metric_labels %>% filter(panel_type == "Monthly cases")
 
-  rate_top_pad <- rate_data %>%
-    group_by(virus, event, panel_type) %>%
+  # Shared Mild/Severe rate limits within each pathogen
+  rate_limits <- rate_data %>%
+    group_by(virus) %>%
     summarise(
-      month = min(month, na.rm = TRUE),
-      ymax = max(rate_1000_py_midpoint10_derived, na.rm = TRUE),
+      data_max = suppressWarnings(
+        max(rate_1000_py_midpoint10_derived, na.rm = TRUE)
+      ),
+      data_min = suppressWarnings(
+        min(rate_1000_py_midpoint10_derived, na.rm = TRUE)
+      ),
       .groups = "drop"
     ) %>%
     mutate(
-      pad_mult = case_when(
-        virus == "Influenza" ~ 1.18,
-        virus == "COVID-19" & event == "B. Severe" ~ 1.25,
-        TRUE ~ NA_real_
+      data_max = dplyr::if_else(is.finite(data_max), data_max, 1),
+      data_min = dplyr::if_else(is.finite(data_min), data_min, RSV_RATE_YMIN),
+      is_log = as.character(virus) %in% log_rate_viruses,
+      ymin = dplyr::case_when(
+        virus == "RSV" & is_log & is.finite(rsv_rate_break_ymin) ~
+          rsv_rate_break_ymin / RSV_RATE_BOTTOM_BUFFER,
+        virus == "RSV" & is_log ~ RSV_RATE_YMIN,
+        # Buffer below the lowest point; flu also reaches the shade floor
+        virus == "Influenza" & is_log ~
+          min(data_min / LOG_RATE_BOTTOM_BUFFER, FLU_RATE_SHADE_YMIN),
+        is_log ~ data_min / LOG_RATE_BOTTOM_BUFFER,
+        TRUE ~ 0
       ),
-      rate_1000_py_midpoint10_derived = ymax * pad_mult
+      ymax = dplyr::case_when(
+        virus == "RSV" & is_log & is.finite(rsv_rate_break_ymax) ~
+          rsv_rate_break_ymax * RSV_RATE_TOP_BUFFER,
+        # Kids: fixed labelled upper limit of 100 (+ buffer)
+        virus == "RSV" & is_log & is.finite(rsv_rate_pad_mult) ~
+          RSV_RATE_YMAX,
+        # Other: data-driven log headroom
+        virus == "RSV" & is_log ~ data_max * rsv_rate_ymax_mult,
+        virus == "RSV" ~ data_max * rsv_rate_ymax_mult,
+        virus == "Influenza" & is_log & is.finite(flu_rate_break_ymax) ~
+          flu_rate_break_ymax * flu_rate_top_buffer,
+        virus == "Influenza" & is_log ~ data_max * 6.5,
+        is_log ~ data_max * 3,
+        TRUE ~ data_max * 1.2
+      )
+    )
+
+  rate_limit <- function(virus_name, edge = c("ymin", "ymax")) {
+    edge <- match.arg(edge)
+    val <- rate_limits[[edge]][rate_limits$virus == virus_name]
+    if (length(val) == 0L || !is.finite(val)) {
+      if (identical(edge, "ymin")) 0 else NA_real_
+    } else {
+      val
+    }
+  }
+
+  rate_label_vjust <- if (is.null(rate_label_vjust)) {
+    setNames(numeric(), character())
+  } else {
+    rate_label_vjust
+  }
+  rate_metric_labels <- metric_labels %>%
+    filter(panel_type == "Rate") %>%
+    mutate(
+      virus_chr = as.character(virus),
+      # Keep log-rate labels near the panel top (padded headroom sits below).
+      # Smaller vjust = higher on the panel (less offset down from Inf).
+      label_vjust = dplyr::case_when(
+        virus_chr %in% names(rate_label_vjust) ~
+          unname(rate_label_vjust[virus_chr]),
+        virus_chr %in% log_rate_viruses ~ 1.15,
+        TRUE ~ 2.4
+      )
     ) %>%
-    filter(!is.na(pad_mult))
+    select(-virus_chr)
+
+  y_scales <- list()
+  if (isTRUE(log_rsv_rates)) {
+    y_scales <- c(y_scales, list(
+      virus == "RSV" & panel_type == "Rate" ~ scale_y_log10(
+        name = NULL,
+        labels = label_number(drop0trailing = TRUE),
+        breaks = function(x) {
+          break_ymin <- if (is.finite(rsv_rate_break_ymin)) {
+            rsv_rate_break_ymin
+          } else {
+            RSV_RATE_BREAK_YMIN
+          }
+          break_ymax <- if (is.finite(rsv_rate_break_ymax)) {
+            rsv_rate_break_ymax
+          } else if (is.finite(rsv_rate_pad_mult)) {
+            RSV_RATE_BREAK_YMAX
+          } else {
+            NA_real_
+          }
+          br <- scales::log_breaks(n = 5)(x)
+          br <- br[br >= break_ymin]
+          if (is.finite(break_ymax)) {
+            br <- br[br <= break_ymax]
+            br <- c(br, break_ymax)
+          }
+          sort(unique(c(break_ymin, br)))
+        },
+        limits = c(rate_limit("RSV", "ymin"), rate_limit("RSV", "ymax")),
+        expand = expansion(mult = c(0, 0)),
+        oob = scales::oob_keep
+      )
+    ))
+  }
+  if (isTRUE(log_flu_rates)) {
+    y_scales <- c(y_scales, list(
+      virus == "Influenza" & panel_type == "Rate" ~ scale_y_log10(
+        name = NULL,
+        labels = label_number(drop0trailing = TRUE),
+        breaks = function(x) {
+          br <- scales::log_breaks(n = 5)(x)
+          if (is.finite(flu_rate_break_ymax)) {
+            br <- br[br <= flu_rate_break_ymax]
+            br <- c(br, flu_rate_break_ymax)
+          }
+          sort(unique(c(FLU_RATE_SHADE_YMIN, br)))
+        },
+        limits = c(
+          rate_limit("Influenza", "ymin"),
+          rate_limit("Influenza", "ymax")
+        ),
+        expand = expansion(mult = c(0, 0)),
+        oob = scales::oob_keep
+      )
+    ))
+  }
+  if (isTRUE(log_covid_rates)) {
+    y_scales <- c(y_scales, list(
+      virus == "COVID-19" & panel_type == "Rate" ~ scale_y_log10(
+        name = NULL,
+        labels = label_number(drop0trailing = TRUE),
+        breaks = scales::log_breaks(n = 5),
+        limits = c(
+          rate_limit("COVID-19", "ymin"),
+          rate_limit("COVID-19", "ymax")
+        ),
+        expand = expansion(mult = c(0, 0)),
+        oob = scales::oob_keep
+      )
+    ))
+  }
+  linear_rate_scale <- function(virus_name) {
+    scale_y_continuous(
+      name = NULL,
+      labels = label_number(drop0trailing = TRUE),
+      breaks = rate_y_breaks,
+      limits = c(
+        rate_limit(virus_name, "ymin"),
+        rate_limit(virus_name, "ymax")
+      ),
+      expand = expansion(mult = c(linear_rate_bottom_expand, 0)),
+      oob = scales::oob_keep
+    )
+  }
+  if (!"RSV" %in% log_rate_viruses) {
+    y_scales <- c(y_scales, list(
+      virus == "RSV" & panel_type == "Rate" ~ linear_rate_scale("RSV")
+    ))
+  }
+  if (!"Influenza" %in% log_rate_viruses) {
+    y_scales <- c(y_scales, list(
+      virus == "Influenza" & panel_type == "Rate" ~
+        linear_rate_scale("Influenza")
+    ))
+  }
+  if (!"COVID-19" %in% log_rate_viruses) {
+    y_scales <- c(y_scales, list(
+      virus == "COVID-19" & panel_type == "Rate" ~
+        linear_rate_scale("COVID-19")
+    ))
+  }
+  count_limit_value <- function(virus_name, event_name) {
+    if (is.null(count_y_limits)) {
+      return(NA_real_)
+    }
+    hit <- count_y_limits %>%
+      filter(
+        as.character(.data$virus) == virus_name,
+        as.character(.data$event) == event_name
+      )
+    if (nrow(hit) == 0L) NA_real_ else hit$ymax[[1]]
+  }
+  flu_mild_ymax <- count_limit_value("Influenza", "Mild")
+  flu_severe_ymax <- count_limit_value("Influenza", "Severe")
+  if (is.finite(flu_mild_ymax)) {
+    y_scales <- c(y_scales, list(
+      virus == "Influenza" & event == "Mild" &
+        panel_type == "Monthly cases" ~ scale_y_continuous(
+        name = NULL,
+        labels = si_labels(digits = 1, width = 8),
+        limits = c(0, flu_mild_ymax),
+        expand = expansion(mult = c(0, Y_AXIS_EXPAND)),
+        oob = scales::oob_keep
+      )
+    ))
+  }
+  if (is.finite(flu_severe_ymax)) {
+    y_scales <- c(y_scales, list(
+      virus == "Influenza" & event == "Severe" &
+        panel_type == "Monthly cases" ~ scale_y_continuous(
+        name = NULL,
+        labels = si_labels(digits = 1, width = 8),
+        limits = c(0, flu_severe_ymax),
+        expand = expansion(mult = c(0, Y_AXIS_EXPAND)),
+        oob = scales::oob_keep
+      )
+    ))
+  }
+  y_scales <- c(y_scales, list(
+    panel_type == "Monthly cases" ~ scale_y_continuous(
+      name = NULL,
+      labels = si_labels(digits = 1, width = 8),
+      expand = expansion(mult = c(0, Y_AXIS_EXPAND))
+    )
+  ))
+
+  disruption_rate_ymins <- c(
+    RSV = if (isTRUE(log_rsv_rates)) {
+      rate_limit("RSV", "ymin")
+    } else {
+      # Linear RSV: allow shade into bottom expand below 0
+      -Inf
+    },
+    Influenza = if (isTRUE(log_flu_rates)) {
+      min(rate_limit("Influenza", "ymin"), FLU_RATE_SHADE_YMIN)
+    } else {
+      FLU_RATE_SHADE_YMIN
+    }
+  )
+  disruption_shading <- build_covid_disruption_shading(
+    virus_levels,
+    event_levels,
+    panel_levels = panel_levels,
+    rate_ymins = disruption_rate_ymins
+  )
 
   p <- ggplot() +
     ggh4x::facet_grid2(
@@ -512,7 +891,12 @@ stacked_with_rate_facets <- function(
       ),
       strip = ggh4x::strip_nested(
         text_y = list(
-          element_text(face = "bold", angle = 90),
+          element_text(
+            face = "bold",
+            angle = 90,
+            size = PATHOGEN_STRIP_SIZE,
+            margin = margin(r = -2, l = 0)
+          ),
           element_blank()
         ),
         by_layer_y = TRUE
@@ -520,22 +904,7 @@ stacked_with_rate_facets <- function(
     ) +
     theme_bw() +
     burden_x_scale() +
-    ggh4x::facetted_pos_scales(
-      y = list(
-        panel_type == "Rate" ~ scale_y_continuous(
-          name = NULL,
-          labels = label_number(accuracy = 0.1),
-          breaks = rate_y_breaks,
-          limits = c(0, NA),
-          expand = expansion(mult = c(0.05, 0.15))
-        ),
-        panel_type == "Monthly cases" ~ scale_y_continuous(
-          name = NULL,
-          labels = si_labels(digits = 1, width = 8),
-          expand = expansion(mult = c(0, Y_AXIS_EXPAND))
-        )
-      )
-    ) +
+    ggh4x::facetted_pos_scales(y = y_scales) +
     labs(x = "", fill = "Cohort") +
     scale_fill_manual(values = fill_colours, breaks = fill_legend_breaks) +
     scale_colour_manual(
@@ -551,6 +920,17 @@ stacked_with_rate_facets <- function(
     theme(
       panel.spacing.y = unit(0.25, "lines")
     )
+
+  if (nrow(disruption_shading) > 0L) {
+    p <- p + geom_rect(
+      data = disruption_shading,
+      aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+      inherit.aes = FALSE,
+      fill = COVID_DISRUPTION_FILL,
+      alpha = COVID_DISRUPTION_ALPHA,
+      colour = NA
+    )
+  }
 
   if (area) {
     p <- p + geom_area(
@@ -570,11 +950,6 @@ stacked_with_rate_facets <- function(
   }
 
   p +
-    geom_blank(
-      data = rate_top_pad,
-      aes(x = month, y = rate_1000_py_midpoint10_derived),
-      inherit.aes = FALSE
-    ) +
     geom_line(
       data = rate_data,
       aes(
@@ -598,10 +973,9 @@ stacked_with_rate_facets <- function(
     ) +
     geom_text(
       data = rate_metric_labels,
-      aes(x = x, y = y, label = label),
+      aes(x = x, y = y, label = label, vjust = label_vjust),
       inherit.aes = FALSE,
       hjust = 0,
-      vjust = 2.4,
       size = 3
     ) +
     geom_text(
@@ -675,15 +1049,51 @@ cohort_fill_legend_plot <- function(
     theme(legend.position = "top")
 }
 
+disruption_legend_plot <- function() {
+  tibble::tibble(
+    x = 1,
+    y = 1,
+    band = COVID_DISRUPTION_LABEL
+  ) %>%
+    ggplot(aes(x = x, y = y, fill = band)) +
+    geom_tile() +
+    scale_fill_manual(
+      values = setNames(COVID_DISRUPTION_FILL, COVID_DISRUPTION_LABEL),
+      name = ""
+    ) +
+    guides(
+      fill = guide_legend(override.aes = list(alpha = COVID_DISRUPTION_ALPHA))
+    ) +
+    theme_void() +
+    theme(legend.position = "top")
+}
+
 assemble_cohort_burden_figure <- function(plot_body, legend_plot) {
-  legend <- cowplot::get_legend(
+  cohort_legend <- cowplot::get_legend(
     legend_plot +
       theme(
         legend.position = "top",
         legend.box = "horizontal",
-        legend.justification = "center"
+        legend.justification = "center",
+        legend.margin = margin(0, 0, 0, 0),
+        legend.box.margin = margin(0, 0, 0, 0)
       )
   )
+
+  disruption_legend <- cowplot::get_legend(
+    disruption_legend_plot() +
+      theme(
+        legend.position = "top",
+        legend.box = "horizontal",
+        legend.justification = "center",
+        legend.margin = margin(0, 0, 0, 0),
+        legend.box.margin = margin(0, 0, 0, 0)
+      )
+  )
+
+  legend <- cowplot::ggdraw() +
+    cowplot::draw_grob(cohort_legend, x = 0.38, y = 0.5, hjust = 0.5, vjust = 0.5) +
+    cowplot::draw_grob(disruption_legend, x = 0.78, y = 0.5, hjust = 0.5, vjust = 0.5)
 
   combined <- cowplot::plot_grid(
     legend,
@@ -695,11 +1105,11 @@ assemble_cohort_burden_figure <- function(plot_body, legend_plot) {
 
   cowplot::ggdraw(combined) +
     cowplot::draw_label(
-      "Mild", x = 0.31, y = 0.925, hjust = 0.5, vjust = 0.5,
+      "Mild", x = 0.3, y = 0.925, hjust = 0.5, vjust = 0.5,
       fontface = "bold", size = 10
     ) +
     cowplot::draw_label(
-      "Severe", x = 0.76, y = 0.925, hjust = 0.5, vjust = 0.5,
+      "Severe", x = 0.78, y = 0.925, hjust = 0.5, vjust = 0.5,
       fontface = "bold", size = 10
     )
 }
@@ -722,8 +1132,8 @@ assemble_cohort_burden_with_rates_figure <- function(
       )
   )
 
-  rate_legend <- cowplot::get_legend(
-    rate_legend_plot(rate_cohorts, rate_df = rate_df, colours = fill_colours) +
+  disruption_legend <- cowplot::get_legend(
+    disruption_legend_plot() +
       theme(
         legend.position = "top",
         legend.box = "horizontal",
@@ -734,8 +1144,8 @@ assemble_cohort_burden_with_rates_figure <- function(
   )
 
   legend <- cowplot::ggdraw() +
-    cowplot::draw_grob(cohort_legend, x = 0.365, y = 0.5, hjust = 0.5, vjust = 0.5) +
-    cowplot::draw_grob(rate_legend, x = 0.75, y = 0.5, hjust = 0.5, vjust = 0.5)
+    cowplot::draw_grob(cohort_legend, x = 0.38, y = 0.5, hjust = 0.5, vjust = 0.5) +
+    cowplot::draw_grob(disruption_legend, x = 0.78, y = 0.5, hjust = 0.5, vjust = 0.5)
 
   combined <- cowplot::plot_grid(
     legend,
@@ -747,11 +1157,11 @@ assemble_cohort_burden_with_rates_figure <- function(
 
   cowplot::ggdraw(combined) +
     cowplot::draw_label(
-      "Mild", x = 0.29, y = 0.925, hjust = 0.5, vjust = 0.5,
+      "Mild", x = 0.3, y = 0.925, hjust = 0.5, vjust = 0.5,
       fontface = "bold", size = 10
     ) +
     cowplot::draw_label(
-      "Severe", x = 0.73, y = 0.925, hjust = 0.5, vjust = 0.5,
+      "Severe", x = 0.78, y = 0.925, hjust = 0.5, vjust = 0.5,
       fontface = "bold", size = 10
     )
 }
@@ -783,12 +1193,35 @@ ggsave(
 )
 
 bar_adults_rates <- assemble_cohort_burden_with_rates_figure(
-  stacked_with_rate_facets(c("Older Adults", "Adults")),
+  stacked_with_rate_facets(
+    c("Older Adults", "Adults"),
+    log_rsv_rates = TRUE,
+    log_flu_rates = TRUE,
+    log_covid_rates = TRUE,
+    rsv_rate_pad_mult = NA_real_,
+    rsv_rate_break_ymin = 0.01,
+    rsv_rate_break_ymax = 0.3,
+    flu_rate_break_ymax = 1,
+    flu_rate_top_buffer = 10^0.75
+  ),
   c("Older Adults", "Adults")
 )
 
+kids_flu_count_limits <- tibble::tribble(
+  ~virus, ~event, ~ymax,
+  "Influenza", "Mild", 2000,
+  "Influenza", "Severe", 2500
+)
+
 bar_children_rates <- assemble_cohort_burden_with_rates_figure(
-  stacked_with_rate_facets(c("Infants", "Children and Young People")),
+  stacked_with_rate_facets(
+    c("Infants", "Children and Young People"),
+    log_rsv_rates = TRUE,
+    log_flu_rates = TRUE,
+    log_covid_rates = TRUE,
+    rsv_rate_pad_mult = 20,
+    count_y_limits = kids_flu_count_limits
+  ),
   c("Infants", "Children and Young People")
 )
 
@@ -805,7 +1238,21 @@ ggsave(
   height = 9
 )
 
-assemble_grouped_burden_with_rates_figure <- function(keep_cohorts) {
+assemble_grouped_burden_with_rates_figure <- function(
+    keep_cohorts,
+    log_rsv_rates = FALSE,
+    log_flu_rates = FALSE,
+    log_covid_rates = FALSE,
+    rsv_rate_pad_mult = 20,
+    rsv_rate_break_ymin = NA_real_,
+    rsv_rate_break_ymax = NA_real_,
+    flu_rate_break_ymax = NA_real_,
+    flu_rate_top_buffer = FLU_RATE_TOP_BUFFER,
+    rsv_rate_ymax_mult = 1.2,
+    rate_label_vjust = NULL,
+    linear_rate_bottom_expand = 0,
+    count_y_limits = NULL
+) {
   plot_df <- subset_df_all(keep_cohorts)
   check_df <- subset_df_check(keep_cohorts)
   rate_df <- subset_rates_season(keep_cohorts)
@@ -820,7 +1267,19 @@ assemble_grouped_burden_with_rates_figure <- function(keep_cohorts) {
       check_df = check_df,
       fill_colours = fill_colours,
       label_cohort_levels = label_cohort_levels,
-      fill_legend_breaks = keep_cohorts
+      fill_legend_breaks = keep_cohorts,
+      log_rsv_rates = log_rsv_rates,
+      log_flu_rates = log_flu_rates,
+      log_covid_rates = log_covid_rates,
+      rsv_rate_pad_mult = rsv_rate_pad_mult,
+      rsv_rate_break_ymin = rsv_rate_break_ymin,
+      rsv_rate_break_ymax = rsv_rate_break_ymax,
+      flu_rate_break_ymax = flu_rate_break_ymax,
+      flu_rate_top_buffer = flu_rate_top_buffer,
+      rsv_rate_ymax_mult = rsv_rate_ymax_mult,
+      rate_label_vjust = rate_label_vjust,
+      linear_rate_bottom_expand = linear_rate_bottom_expand,
+      count_y_limits = count_y_limits
     ),
     keep_cohorts,
     fill_colours = fill_colours,
@@ -830,11 +1289,24 @@ assemble_grouped_burden_with_rates_figure <- function(keep_cohorts) {
 }
 
 bar_adult_pop_rates <- assemble_grouped_burden_with_rates_figure(
-  c("Older Adults", "Adults")
+  c("Older Adults", "Adults"),
+  log_rsv_rates = TRUE,
+  log_flu_rates = TRUE,
+  log_covid_rates = TRUE,
+  rsv_rate_pad_mult = NA_real_,
+  rsv_rate_break_ymin = 0.01,
+  rsv_rate_break_ymax = 0.3,
+  flu_rate_break_ymax = 1,
+  flu_rate_top_buffer = 10^0.75
 )
 
 bar_kid_pop_rates <- assemble_grouped_burden_with_rates_figure(
-  c("Infants", "Children and Young People")
+  c("Infants", "Children and Young People"),
+  log_rsv_rates = TRUE,
+  log_flu_rates = TRUE,
+  log_covid_rates = TRUE,
+  rsv_rate_pad_mult = 20,
+  count_y_limits = kids_flu_count_limits
 )
 
 ggsave(
@@ -947,7 +1419,7 @@ total_rates_season_panel <- function(plot_data, pathogen) {
       expand = ggplot2::expansion(mult = c(0.08, 0.08))
     ) +
     ggplot2::scale_y_continuous(
-      labels = scales::label_number(accuracy = 0.1),
+      labels = scales::label_number(drop0trailing = TRUE),
       expand = ggplot2::expansion(mult = c(0.06, 0.06))
     ) +
     ggplot2::labs(

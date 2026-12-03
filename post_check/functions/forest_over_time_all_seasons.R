@@ -410,6 +410,11 @@ forest_over_time_plot_all_seasons <- function(
   } else {
     NULL
   }
+  ylim_expand_df <- if (is.null(shading_df)) {
+    forest_panel_ylim_expand_df(plot_df, log_y = log_y)
+  } else {
+    NULL
+  }
 
   base_plot <- ggplot(
     plot_df,
@@ -435,6 +440,15 @@ forest_over_time_plot_all_seasons <- function(
           ),
           inherit.aes = FALSE,
           alpha = 0.5
+        )
+      }
+    } +
+    {
+      if (!is.null(ylim_expand_df) && nrow(ylim_expand_df) > 0) {
+        geom_blank(
+          data = ylim_expand_df,
+          aes(x = x, y = y),
+          inherit.aes = FALSE
         )
       }
     } +

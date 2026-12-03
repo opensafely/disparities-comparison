@@ -34,7 +34,9 @@ for (cohort in cohorts) {
     run_cohort_condensed_key_vars_by_covariate(
       cohort = cohort,
       model_type = model_type,
-      drop_unknown_ethnicity = TRUE
+      drop_unknown_ethnicity = TRUE,
+      # Keep empty too-few pathogen rows (e.g. infants_subgroup flu specific).
+      drop_sparse_pathogens = FALSE
     ),
     error = function(e) {
       message(

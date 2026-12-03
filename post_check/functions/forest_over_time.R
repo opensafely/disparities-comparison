@@ -1163,11 +1163,14 @@ covid_filter_ref_to_axis_years <- function(plot_df, x_breaks, pathogen) {
 }
 
 # Y-axis / disruption-shade range for a panel. Upper limit steps:
-#   ≤2 → 2; ≤5 → 5; otherwise up to 10.
+#   ≤2 → 2; ≤5 → 5; ≤10 → 10; otherwise follow the data max.
+# Allow up to 10% overflow past a step so a CI tip just above 2, 5, or 10
+# keeps that step; free_y then expands slightly past the shade so the
+# full interval still shows (without jumping to the next step / uncapped).
 # Panels with only reference RR=1 values (no contrasts) use 0.9–1.1.
 # Grey bands use these bounds so they fill the panel without expanding
 # free_y scales or being censored as out-of-bounds.
-forest_panel_ylim <- function(y_vals, log_y = TRUE) {
+forest_panel_ylim <- function(y_vals, log_y = TRUE, overflow_tol = 0.10) {
   y_vals <- y_vals[is.finite(y_vals)]
   if (isTRUE(log_y)) {
     y_vals <- y_vals[y_vals > 0]
@@ -1180,12 +1183,19 @@ forest_panel_ylim <- function(y_vals, log_y = TRUE) {
     }
     lo <- min(y_vals)
     hi_data <- max(y_vals)
-    hi <- if (hi_data <= 2) {
-      2
-    } else if (hi_data <= 5) {
-      5
+    tol <- if (is.finite(overflow_tol) && overflow_tol >= 0) {
+      overflow_tol
     } else {
-      min(10, hi_data)
+      0
+    }
+    hi <- if (hi_data <= 2 * (1 + tol)) {
+      2
+    } else if (hi_data <= 5 * (1 + tol)) {
+      5
+    } else if (hi_data <= 10 * (1 + tol)) {
+      10
+    } else {
+      hi_data
     }
     c(lo, hi)
   } else {
@@ -1298,6 +1308,34 @@ forest_disruption_shading_df <- function(
   }
 
   shading_df
+}
+
+# When disruption shading is off (e.g. COVID panels), still snap free_y to the
+# same stepped panel limits via invisible points. Shade rects already do this
+# for RSV/flu; without them the axis would only follow the data range.
+forest_panel_ylim_expand_df <- function(plot_df, log_y = TRUE) {
+  bounds <- forest_disruption_shade_bounds(plot_df, log_y = log_y)
+  if (nrow(bounds) == 0L) {
+    return(bounds)
+  }
+  x_anchor <- if ("x_plot" %in% names(plot_df)) {
+    x_vals <- plot_df$x_plot
+    x_vals <- x_vals[is.finite(x_vals)]
+    if (length(x_vals) > 0L) stats::median(x_vals) else 0
+  } else if ("year" %in% names(plot_df)) {
+    y_vals <- as.numeric(plot_df$year)
+    y_vals <- y_vals[is.finite(y_vals)]
+    if (length(y_vals) > 0L) stats::median(y_vals) else 0
+  } else {
+    0
+  }
+  bounds %>%
+    tidyr::pivot_longer(
+      c("ymin", "ymax"),
+      names_to = "bound",
+      values_to = "y"
+    ) %>%
+    dplyr::mutate(x = .env$x_anchor)
 }
 
 # Standard key-exposure over-time plots (all seasons, calendar year x-axis).
@@ -1806,6 +1844,11 @@ forest_over_time_plot <- function(
   } else {
     NULL
   }
+  ylim_expand_df <- if (is.null(shading_df)) {
+    forest_panel_ylim_expand_df(plot_df, log_y = log_y)
+  } else {
+    NULL
+  }
 
   base_plot <- ggplot(
     plot_df,
@@ -1831,6 +1874,15 @@ forest_over_time_plot <- function(
           ),
           inherit.aes = FALSE,
           alpha = 0.5
+        )
+      }
+    } +
+    {
+      if (!is.null(ylim_expand_df) && nrow(ylim_expand_df) > 0) {
+        geom_blank(
+          data = ylim_expand_df,
+          aes(x = x, y = y),
+          inherit.aes = FALSE
         )
       }
     } +
@@ -2757,6 +2809,11 @@ forest_over_time_plot_compare <- function(
   } else {
     NULL
   }
+  ylim_expand_df <- if (is.null(shading_df)) {
+    forest_panel_ylim_expand_df(plot_df, log_y = log_y)
+  } else {
+    NULL
+  }
 
   base_plot <- ggplot(
     plot_df,
@@ -2782,6 +2839,15 @@ forest_over_time_plot_compare <- function(
           ),
           inherit.aes = FALSE,
           alpha = 0.5
+        )
+      }
+    } +
+    {
+      if (!is.null(ylim_expand_df) && nrow(ylim_expand_df) > 0) {
+        geom_blank(
+          data = ylim_expand_df,
+          aes(x = x, y = y),
+          inherit.aes = FALSE
         )
       }
     } +

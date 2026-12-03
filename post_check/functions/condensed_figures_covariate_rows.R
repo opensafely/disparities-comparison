@@ -345,15 +345,24 @@ assemble_condensed_figure_by_covariate <- function(
     model_type,
     phenotype,
     seasons = NULL,
-    column_labels = c("A. Mild", "B. Severe")
+    column_labels = c("A. Mild", "B. Severe"),
+    drop_sparse_pathogens = TRUE
 ) {
   rsv_ph <- filter_forest_phenotype(rsv_dat, phenotype)
   flu_ph <- filter_forest_phenotype(flu_dat, phenotype)
   covid_ph <- filter_forest_phenotype(covid_dat, phenotype)
 
-  pathogens_keep <- condensed_pathogens_with_estimates(
-    rsv_ph, flu_ph, covid_ph, phenotype
-  )
+  pathogens_keep <- if (isTRUE(drop_sparse_pathogens)) {
+    condensed_pathogens_with_estimates(
+      rsv_ph, flu_ph, covid_ph, phenotype
+    )
+  } else {
+    list(
+      list(dat = rsv_ph, pathogen = "rsv"),
+      list(dat = flu_ph, pathogen = "flu"),
+      list(dat = covid_ph, pathogen = "covid")
+    )
+  }
   n_pathogens <- length(pathogens_keep)
   stack_body_h <- 1.06 * n_pathogens
 
@@ -446,7 +455,8 @@ run_cohort_condensed_key_vars_by_covariate <- function(
     model_type = "ethnicity_ses",
     drop_unknown_ethnicity = TRUE,
     seasons = NULL,
-    out_root = CONDENSED_COVARIATE_ROW_OUT_ROOT
+    out_root = CONDENSED_COVARIATE_ROW_OUT_ROOT,
+    drop_sparse_pathogens = TRUE
 ) {
   assign("cohort", cohort, envir = .GlobalEnv)
 
@@ -470,11 +480,13 @@ run_cohort_condensed_key_vars_by_covariate <- function(
 
   specific_fig <- assemble_condensed_figure_by_covariate(
     rsv_dat, flu_dat, covid_dat, legend_dat, model_type, "specific",
-    seasons = seasons
+    seasons = seasons,
+    drop_sparse_pathogens = drop_sparse_pathogens
   )
   sensitive_fig <- assemble_condensed_figure_by_covariate(
     rsv_dat, flu_dat, covid_dat, legend_dat, model_type, "sensitive",
-    seasons = seasons
+    seasons = seasons,
+    drop_sparse_pathogens = drop_sparse_pathogens
   )
 
   dir.create(out_root, recursive = TRUE, showWarnings = FALSE)
