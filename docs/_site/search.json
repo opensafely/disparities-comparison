@@ -1,0 +1,9 @@
+[
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "Social Determinants of Respiratory Virus Outcomes",
+    "section": "",
+    "text": "i\nEm Prestige, Charlotte Warren-Gash, Katie M Susong, Alexis Robert, William Hulme, Edward P. K. Parker, Rosalind M Eggo\n\n  \n  This interactive dashboard presents model estimates comparing social determinants of respiratory virus outcomes across cohorts, pathogens, and investigations.\n\n\n\n\nSelect Cohort: \n\n\nSelect Pathogen: \n\n\nSelect Investigation: \n\n\nSelect Phenotype: \n\n\nSelect Model / Plot: \n\n\n\nMinimally-Adjusted Model\n\n\nLoading dashboard…\n\n\n\n\n\n\n\n\nFully-Adjusted Model (Primary Investigations Only)\n\n\n\n\n\n\n\n\n\nThis is a static dashboard. Plots are pre-rendered at build time from model result caches."
+  }
+]

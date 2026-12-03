@@ -1,0 +1,377 @@
+/* Quarto `page-layout: full` still keeps large side margins via its page grid.
+   Span the full screen so the dashboard is not squeezed into the centre. */
+#quarto-content.page-layout-full #quarto-document-content {
+  grid-column: screen-start / screen-end !important;
+  max-width: none;
+  box-sizing: border-box;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+/* Quarto title + info button row (button moved beside h1 by dashboard.js). */
+.dashboard-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-title-row .title {
+  margin: 0;
+}
+
+/* Hide the info button in its source position until JS moves it beside the title. */
+#quarto-document-content > .dashboard-info-btn {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.dashboard-info-btn {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 1px solid #adb5bd;
+  border-radius: 999px;
+  background: #fff;
+  color: #6c757d;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dashboard-title-row .dashboard-info-btn {
+  position: static;
+  width: 1.35rem;
+  height: 1.35rem;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+}
+
+.dashboard-info-btn:hover,
+.dashboard-info-btn[aria-expanded="true"] {
+  border-color: #6c757d;
+  color: #212529;
+  background: #f8f9fa;
+}
+
+.dashboard-info-btn:focus-visible {
+  outline: 2px solid #0d6efd;
+  outline-offset: 2px;
+}
+
+.dashboard-authors {
+  margin: 0.35rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: #6c757d;
+}
+
+.dashboard-info-panel {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  background: #f8f9fa;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: #495057;
+}
+
+.dashboard-info-panel[hidden] {
+  display: none;
+}
+
+.dashboard-info-panel p {
+  margin: 0;
+}
+
+.dashboard-info-panel p + p {
+  margin-top: 0.5rem;
+}
+
+.dashboard-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 190px) 1fr;
+  gap: 1rem;
+  align-items: start;
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .dashboard-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dashboard-sidebar {
+  background: #f8f9fa;
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+.dashboard-sidebar label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.dashboard-sidebar .control {
+  margin-bottom: 1rem;
+}
+
+.dashboard-sidebar select {
+  width: 100%;
+}
+
+/* Shared wrapped select face for all sidebar dropdowns. */
+.select-wrap {
+  position: relative;
+}
+
+.select-display {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.1rem;
+  padding: 0.35rem 1.5rem 0.35rem 0.5rem;
+  border: 1px solid #ced4da;
+  border-radius: 0.25rem;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%236c757d' d='M4.5 6l3.5 4 3.5-4z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.4rem center;
+  background-size: 0.75rem;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: #212529;
+}
+
+.select-wrap select {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.dashboard-main h4 {
+  margin-top: 0;
+}
+
+.plot-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .plot-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plot-pane {
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  background: #fff;
+  min-height: 280px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.plot-pane-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #212529;
+}
+
+.plot-enlarge-hint {
+  margin: 0.15rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: #6c757d;
+  text-align: left;
+}
+
+.plot-pane-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+}
+
+.plot-pane-body img {
+  max-width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+
+.plot-pane-body img:hover {
+  opacity: 0.92;
+}
+
+.plot-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.plot-lightbox.is-open {
+  display: flex;
+}
+
+/* Frame stays near full viewport; scrolling happens on the stage inside. */
+.plot-lightbox-inner {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(96vw, 1600px);
+  max-width: 96vw;
+  height: 92vh;
+  max-height: 92vh;
+  background: #fff;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.35);
+}
+
+.plot-lightbox-toolbar {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.45rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.plot-lightbox-zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.plot-lightbox-zoom-btn,
+.plot-lightbox-close {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(33, 37, 41, 0.85);
+  color: #fff;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plot-lightbox-zoom-btn {
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.55rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.plot-lightbox-zoom-btn.plot-lightbox-zoom-reset {
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 0 0.65rem;
+}
+
+.plot-lightbox-zoom-btn:hover:not(:disabled),
+.plot-lightbox-close:hover {
+  background: #212529;
+}
+
+.plot-lightbox-zoom-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.plot-lightbox-zoom-btn:focus-visible,
+.plot-lightbox-close:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.plot-lightbox-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* When zoomed past the stage: top-align so scroll starts at plot top. */
+.plot-lightbox-stage.is-scroll-zoom {
+  align-items: flex-start;
+}
+
+/* Sizing is set in JS (fit-to-stage × user zoom for all investigations). */
+.plot-lightbox-stage img {
+  display: block;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+.plot-lightbox-close {
+  width: 2rem;
+  height: 2rem;
+  font-size: 1.25rem;
+}
+
+.plot-caption {
+  margin: 0.5rem 0 1.25rem;
+  font-size: 0.95rem;
+  color: #495057;
+  line-height: 1.4;
+}
+
+.plot-caption:empty {
+  display: none;
+}
+
+.plot-placeholder {
+  color: #6c757d;
+  text-align: center;
+  padding: 2rem;
+}
+
+.dashboard-note {
+  margin-top: 1rem;
+  font-size: 0.9rem;
+  color: #6c757d;
+}
