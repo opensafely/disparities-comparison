@@ -115,7 +115,6 @@ age_at_start_months = (study_start_date - patients.date_of_birth).months
 age_at_end_months = (study_end_date - patients.date_of_birth).months
 
 #get patients who meet registration criteria
-#(3 months continuous registration, for non-infants) - registration date redefined??
 if cohort == "infants" or cohort == "infants_subgroup" :
   registered_patients = (
     (registration_date < (age_date + months(3))) | (
