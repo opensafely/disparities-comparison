@@ -323,6 +323,9 @@ build_burden_labels <- function(
   plot_data,
   y_axis_expand = Y_AXIS_EXPAND,
   label_spacing = Y_LABEL_SPACING,
+  label_expand = Y_LABEL_EXPAND,
+  # If TRUE, space % labels evenly in the headroom above the data stack
+  labels_in_expand_band = FALSE,
   check_data = df_check,
   label_cohort_levels = cohort_levels,
   count_y_limits = NULL
@@ -374,13 +377,22 @@ build_burden_labels <- function(
       # Prefer fixed axis limits when provided; otherwise data max + expand
       panel_ymax = dplyr::coalesce(
         .data$axis_ymax,
-        .data$facet_ymax * (1 + max(.env$y_axis_expand, Y_LABEL_EXPAND))
+        .data$facet_ymax * (1 + max(.env$y_axis_expand, .env$label_expand))
       ),
-      label_margin = .data$panel_ymax * Y_LABEL_EXPAND,
-      label_gap = (.data$label_margin / max(n_labels - 1, 1)) *
-        .env$label_spacing,
-      y_anchor = .data$panel_ymax * (1 - Y_LABEL_TOP_SHIFT) -
-        (rank - 1) * label_gap,
+      label_margin = .data$panel_ymax * .env$label_expand,
+      label_gap = if (.env$labels_in_expand_band) {
+        band_top <- .data$panel_ymax * (1 - Y_LABEL_TOP_SHIFT)
+        band_bottom <- .data$facet_ymax +
+          (.data$panel_ymax - .data$facet_ymax) * 0.08
+        (band_top - band_bottom) / max(n_labels - 1, 1)
+      } else {
+        (.data$label_margin / max(n_labels - 1, 1)) * .env$label_spacing
+      },
+      y_anchor = if (.env$labels_in_expand_band) {
+        .data$panel_ymax * (1 - Y_LABEL_TOP_SHIFT) - (rank - 1) * label_gap
+      } else {
+        .data$panel_ymax * (1 - Y_LABEL_TOP_SHIFT) - (rank - 1) * label_gap
+      },
       label_x = .data$month - lubridate::days(BURDEN_LABEL_X_OFFSET_DAYS)
     )
 }
@@ -389,6 +401,7 @@ build_burden_labels_all <- function(
   plot_data,
   y_axis_expand = Y_AXIS_EXPAND,
   label_spacing = Y_LABEL_SPACING,
+  label_expand = Y_LABEL_EXPAND,
   check_data = df_check,
   label_cohort_levels = cohort_levels,
   count_y_limits = NULL
@@ -401,6 +414,7 @@ build_burden_labels_all <- function(
         plot_data,
         y_axis_expand = y_axis_expand,
         label_spacing = label_spacing,
+        label_expand = label_expand,
         check_data = check_data,
         label_cohort_levels = label_cohort_levels,
         count_y_limits = count_y_limits
@@ -410,6 +424,10 @@ build_burden_labels_all <- function(
 }
 
 stacked <- function(area = FALSE, show_legend = FALSE) {
+
+  # Four-cohort figure: tall headroom so 4 % labels have readable gaps
+  all_cohort_expand <- 1.8
+  flu_expand <- 2.6
 
   si_labels <- function(digits, width) {
     f <- label_number(
@@ -440,7 +458,26 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
       )
     )
 
-  label_data <- build_burden_labels_all(plot_data)
+  label_data <- purrr::map_dfr(
+    levels(plot_data$virus),
+    function(virus_name) {
+      build_burden_labels(
+        virus_name,
+        plot_data,
+        y_axis_expand = if (identical(virus_name, "Influenza")) {
+          flu_expand
+        } else {
+          all_cohort_expand
+        },
+        labels_in_expand_band = TRUE
+      )
+    }
+  )
+  # Exact panel ceilings so expand isn't diluted by label training
+  axis_pad <- label_data %>%
+    distinct(virus, event, panel_ymax) %>%
+    mutate(month = min(plot_data$month), cohort_events = panel_ymax)
+
   disruption_shading <- build_covid_disruption_shading(
     levels(plot_data$virus),
     levels(plot_data$event)
@@ -459,7 +496,7 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
     x_scale +
     scale_y_continuous(
       labels = si_labels(digits = 1, width = 8),
-      expand = expansion(mult = c(0, Y_AXIS_EXPAND))
+      expand = expansion(mult = c(0, 0))
     ) +
     labs(x = "", y = "Monthly Cases", fill = "Cohort") +
     scale_fill_manual(values = cohort_colours) +
@@ -478,6 +515,11 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
       axis.line = element_line(color = "black"),
       legend.position = if (show_legend) "top" else "none",
       plot.margin = margin(10, 22, 5.5, 4)
+    ) +
+    geom_blank(
+      data = axis_pad,
+      aes(x = month, y = cohort_events),
+      inherit.aes = FALSE
     )
 
   if (nrow(disruption_shading) > 0L) {
@@ -506,9 +548,10 @@ stacked <- function(area = FALSE, show_legend = FALSE) {
     aes(x = label_x, y = y_anchor, label = label, color = cohort),
     inherit.aes = FALSE,
     hjust = 0,
-    size = 3.2,
+    size = 2.9,
     fontface = "bold",
-    show.legend = FALSE
+    show.legend = FALSE,
+    lineheight = 0.9
   )
 
 }
