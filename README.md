@@ -25,8 +25,8 @@ This repo has been used to perform analyses on data from OpenSAFELY within the s
     - secondary
     - sensitivity
 - Codelist type: these are according to [phenotypes](https://github.com/opensafely/disparities-comparison/issues/1) designed with clinician input and can be:
-    - specific
-    - sensitive
+    - narrow (formerly specific)
+    - broad (formerly sensitive)
 
 For almost every combination of these factors the following outcomes are explored:
 
